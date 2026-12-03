@@ -37,17 +37,10 @@ export type UserReposQuery = {
 
 export type UserInfoQueryVariables = Exact<{
   login: string;
-  after?: string | null | undefined;
-  includeMergedPullRequests: boolean;
   includeDiscussions: boolean;
   includeDiscussionsAnswers: boolean;
+  includeContributionYears: boolean;
   startTime?: string | null | undefined;
-  ownerAffiliations?:
-    | Array<Types.RepositoryAffiliation | null | undefined>
-    | Types.RepositoryAffiliation
-    | null
-    | undefined;
-  includeUserRepositories: boolean;
 }>;
 
 export type UserInfoQuery = {
@@ -55,22 +48,51 @@ export type UserInfoQuery = {
     name: string | null;
     login: string;
     commits: { totalCommitContributions: number };
-    reviews: { totalPullRequestReviewContributions: number };
-    repositoriesContributedTo: { totalCount: number };
-    pullRequests: { totalCount: number };
-    mergedPullRequests?: { totalCount: number };
-    openIssues: { totalCount: number };
-    closedIssues: { totalCount: number };
     followers: { totalCount: number };
     repositoryDiscussions?: { totalCount: number };
     repositoryDiscussionComments?: { totalCount: number };
-    contributionsCollection: { contributionYears: Array<number> };
-    repositories: {
-      totalCount: number;
-      nodes: Array<{ name: string; stargazerCount: number } | null> | null;
-      pageInfo: { hasNextPage: boolean; endCursor: string | null };
-    };
+    contributionsCollection?: { contributionYears: Array<number> };
   } | null;
+};
+
+export type UserInfoReviewsQueryVariables = Exact<{
+  login: string;
+}>;
+
+export type UserInfoReviewsQuery = {
+  user: { reviews: { totalPullRequestReviewContributions: number } } | null;
+};
+
+export type UserInfoPullRequestsQueryVariables = Exact<{
+  login: string;
+  includeMergedPullRequests: boolean;
+}>;
+
+export type UserInfoPullRequestsQuery = {
+  user: {
+    pullRequests: { totalCount: number };
+    mergedPullRequests?: { totalCount: number };
+  } | null;
+};
+
+export type UserInfoIssuesQueryVariables = Exact<{
+  login: string;
+}>;
+
+export type UserInfoIssuesQuery = {
+  user: {
+    openIssues: { totalCount: number };
+    closedIssues: { totalCount: number };
+  } | null;
+};
+
+export type UserInfoContributedToQueryVariables = Exact<{
+  login: string;
+  includeUserRepositories: boolean;
+}>;
+
+export type UserInfoContributedToQuery = {
+  user: { repositoriesContributedTo: { totalCount: number } } | null;
 };
 
 export type YearContributionsFragment = {
@@ -127,34 +149,12 @@ export const UserInfoDocument = graphqlDocument<
   UserInfoQuery,
   UserInfoQueryVariables
 >(`
-query userInfo($login: String!, $after: String, $includeMergedPullRequests: Boolean!, $includeDiscussions: Boolean!, $includeDiscussionsAnswers: Boolean!, $startTime: DateTime = null, $ownerAffiliations: [RepositoryAffiliation], $includeUserRepositories: Boolean!) {
+query userInfo($login: String!, $includeDiscussions: Boolean!, $includeDiscussionsAnswers: Boolean!, $includeContributionYears: Boolean!, $startTime: DateTime = null) {
   user(login: $login) {
     name
     login
     commits: contributionsCollection(from: $startTime) {
       totalCommitContributions
-    }
-    reviews: contributionsCollection {
-      totalPullRequestReviewContributions
-    }
-    repositoriesContributedTo(
-      first: 1
-      contributionTypes: [COMMIT, ISSUE, PULL_REQUEST, REPOSITORY]
-      includeUserRepositories: $includeUserRepositories
-    ) {
-      totalCount
-    }
-    pullRequests(first: 1) {
-      totalCount
-    }
-    mergedPullRequests: pullRequests(states: MERGED) @include(if: $includeMergedPullRequests) {
-      totalCount
-    }
-    openIssues: issues(states: OPEN) {
-      totalCount
-    }
-    closedIssues: issues(states: CLOSED) {
-      totalCount
     }
     followers {
       totalCount
@@ -165,30 +165,66 @@ query userInfo($login: String!, $after: String, $includeMergedPullRequests: Bool
     repositoryDiscussionComments(onlyAnswers: true) @include(if: $includeDiscussionsAnswers) {
       totalCount
     }
-    contributionsCollection {
+    contributionsCollection @include(if: $includeContributionYears) {
       contributionYears
     }
-    ...RepoStars
   }
-}
-fragment RepoStars on User {
-  repositories(
-    first: 100
-    after: $after
-    ownerAffiliations: $ownerAffiliations
-    orderBy: {direction: DESC, field: STARGAZERS}
-  ) {
-    totalCount
-    nodes {
-      ...RepoNode
-    }
-    pageInfo {
-      hasNextPage
-      endCursor
+}`);
+
+export const UserInfoReviewsDocument = graphqlDocument<
+  UserInfoReviewsQuery,
+  UserInfoReviewsQueryVariables
+>(`
+query userInfoReviews($login: String!) {
+  user(login: $login) {
+    reviews: contributionsCollection {
+      totalPullRequestReviewContributions
     }
   }
-}
-fragment RepoNode on Repository {
-  name
-  stargazerCount
+}`);
+
+export const UserInfoPullRequestsDocument = graphqlDocument<
+  UserInfoPullRequestsQuery,
+  UserInfoPullRequestsQueryVariables
+>(`
+query userInfoPullRequests($login: String!, $includeMergedPullRequests: Boolean!) {
+  user(login: $login) {
+    pullRequests(first: 1) {
+      totalCount
+    }
+    mergedPullRequests: pullRequests(states: MERGED) @include(if: $includeMergedPullRequests) {
+      totalCount
+    }
+  }
+}`);
+
+export const UserInfoIssuesDocument = graphqlDocument<
+  UserInfoIssuesQuery,
+  UserInfoIssuesQueryVariables
+>(`
+query userInfoIssues($login: String!) {
+  user(login: $login) {
+    openIssues: issues(states: OPEN) {
+      totalCount
+    }
+    closedIssues: issues(states: CLOSED) {
+      totalCount
+    }
+  }
+}`);
+
+export const UserInfoContributedToDocument = graphqlDocument<
+  UserInfoContributedToQuery,
+  UserInfoContributedToQueryVariables
+>(`
+query userInfoContributedTo($login: String!, $includeUserRepositories: Boolean!) {
+  user(login: $login) {
+    repositoriesContributedTo(
+      first: 1
+      contributionTypes: [COMMIT, ISSUE, PULL_REQUEST, REPOSITORY]
+      includeUserRepositories: $includeUserRepositories
+    ) {
+      totalCount
+    }
+  }
 }`);

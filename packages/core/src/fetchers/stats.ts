@@ -14,13 +14,22 @@ import { buildSearchFilter, parseOwnerAffiliations } from "../common/ops.js";
 import { retryer } from "../common/retryer.js";
 import { buildContributionsDocument } from "../graphql/contributionsDocument.js";
 import {
+  UserInfoContributedToDocument,
   UserInfoDocument,
+  UserInfoIssuesDocument,
+  UserInfoPullRequestsDocument,
+  UserInfoReviewsDocument,
   UserReposDocument,
 } from "../graphql/generated/stats.js";
 import type {
   RepoNodeFragment,
+  UserInfoContributedToQuery,
+  UserInfoIssuesQuery,
+  UserInfoPullRequestsQuery,
   UserInfoQuery,
-  UserInfoQueryVariables,
+  UserInfoReviewsQuery,
+  UserReposQuery,
+  UserReposQueryVariables,
 } from "../graphql/generated/stats.js";
 import {
   MAX_REPOSITORIES_LIMIT,
@@ -31,24 +40,45 @@ import type { RepoUserStats, StatsData } from "./types.js";
 
 const githubUsernameRegex = /^[a-z\d-]{1,39}$/i;
 
+type MergedUserInfo = NonNullable<UserInfoQuery["user"]> &
+  NonNullable<UserInfoReviewsQuery["user"]> &
+  NonNullable<UserInfoPullRequestsQuery["user"]> &
+  NonNullable<UserInfoIssuesQuery["user"]> &
+  NonNullable<UserInfoContributedToQuery["user"]> &
+  NonNullable<UserReposQuery["user"]>;
+
 /** The subset of the stats response `statsFetcher` returns and threads on. */
 type StatsFetcherResponse = Pick<
-  GraphQLResponse<UserInfoQuery>,
+  GraphQLResponse<{ user: MergedUserInfo | null }>,
   "data" | "statusText"
 >;
 
 const fetcher = createGraphQLFetcher(UserInfoDocument, "bearer");
-/** Fetcher for the pages after the first, which only need `repositories`. */
+const reviewsFetcher = createGraphQLFetcher(UserInfoReviewsDocument, "bearer");
+const pullRequestsFetcher = createGraphQLFetcher(
+  UserInfoPullRequestsDocument,
+  "bearer",
+);
+const issuesFetcher = createGraphQLFetcher(UserInfoIssuesDocument, "bearer");
+const contributedToFetcher = createGraphQLFetcher(
+  UserInfoContributedToDocument,
+  "bearer",
+);
+/** Fetcher for repository stars (first page in parallel, plus any extra pages). */
 const reposFetcher = createGraphQLFetcher(UserReposDocument, "bearer");
 
 /**
  * Fetch stats information for a given username.
+ *
+ * Splits the heavy user stats fields across parallel GraphQL requests so
+ * high-activity accounts stay well below GitHub's GraphQL and Camo timeouts.
  *
  * @param variables Fetcher variables.
  * @param variables.username GitHub username.
  * @param variables.includeMergedPullRequests Include merged pull requests.
  * @param variables.includeDiscussions Include discussions.
  * @param variables.includeDiscussionsAnswers Include discussions answers.
+ * @param variables.includeContributionYears Include contribution years.
  * @param variables.startTime Time to start the count of total commits.
  * @param variables.ownerAffiliations The owner affiliations to filter by. Default: OWNER.
  * @param variables.includeUserRepositories Whether to include the user's own repositories in the repos contributed to.
@@ -63,6 +93,7 @@ const statsFetcher = async ({
   includeMergedPullRequests,
   includeDiscussions,
   includeDiscussionsAnswers,
+  includeContributionYears,
   startTime,
   ownerAffiliations,
   includeUserRepositories,
@@ -72,34 +103,128 @@ const statsFetcher = async ({
   includeMergedPullRequests: boolean;
   includeDiscussions: boolean;
   includeDiscussionsAnswers: boolean;
+  includeContributionYears: boolean;
   startTime: string | undefined;
-  ownerAffiliations: UserInfoQueryVariables["ownerAffiliations"];
+  ownerAffiliations: UserReposQueryVariables["ownerAffiliations"];
   includeUserRepositories: boolean;
   pat: string | null;
 }): Promise<StatsFetcherResponse> => {
-  // only the first request carries the stats themselves
-  let stats: StatsFetcherResponse = await retryer(
-    fetcher,
-    {
-      login: username,
-      after: null,
-      includeMergedPullRequests,
-      includeDiscussions,
-      includeDiscussionsAnswers,
-      startTime,
-      ownerAffiliations,
-      includeUserRepositories,
-    },
-    pat,
-  );
-  if (stats.data.errors) {
-    return stats;
+  const [profileRes, reviewsRes, prsRes, issuesRes, contributedRes, reposRes] =
+    await Promise.all([
+      retryer(
+        fetcher,
+        {
+          login: username,
+          includeDiscussions,
+          includeDiscussionsAnswers,
+          includeContributionYears,
+          startTime,
+        },
+        pat,
+      ),
+      retryer(reviewsFetcher, { login: username }, pat),
+      retryer(
+        pullRequestsFetcher,
+        { login: username, includeMergedPullRequests },
+        pat,
+      ),
+      retryer(issuesFetcher, { login: username }, pat),
+      retryer(
+        contributedToFetcher,
+        { login: username, includeUserRepositories },
+        pat,
+      ),
+      retryer(
+        reposFetcher,
+        { login: username, after: null, ownerAffiliations },
+        pat,
+      ),
+    ]);
+
+  const responses = [
+    profileRes,
+    reviewsRes,
+    prsRes,
+    issuesRes,
+    contributedRes,
+    reposRes,
+  ];
+  for (const res of responses) {
+    if (res.data.errors) {
+      return {
+        data: {
+          data: { user: null },
+          errors: res.data.errors,
+        },
+        statusText: res.statusText,
+      };
+    }
+    if (!res.data.data) {
+      return {
+        data: res.data as unknown as StatsFetcherResponse["data"],
+        statusText: res.statusText,
+      };
+    }
   }
+
+  const profileUser = profileRes.data.data?.user;
+  const reviewsUser = reviewsRes.data.data?.user;
+  const prsUser = prsRes.data.data?.user;
+  const issuesUser = issuesRes.data.data?.user;
+  const contributedUser = contributedRes.data.data?.user;
+  const reposUser = reposRes.data.data?.user;
+
+  if (
+    !profileUser ||
+    !reviewsUser ||
+    !prsUser ||
+    !issuesUser ||
+    !contributedUser ||
+    !reposUser
+  ) {
+    return {
+      data: { data: { user: null } },
+      statusText: profileRes.statusText,
+    };
+  }
+
+  let stats: StatsFetcherResponse = {
+    data: {
+      data: {
+        user: {
+          name: profileUser.name,
+          login: profileUser.login,
+          commits: profileUser.commits,
+          followers: profileUser.followers,
+          ...(profileUser.repositoryDiscussions !== undefined && {
+            repositoryDiscussions: profileUser.repositoryDiscussions,
+          }),
+          ...(profileUser.repositoryDiscussionComments !== undefined && {
+            repositoryDiscussionComments:
+              profileUser.repositoryDiscussionComments,
+          }),
+          ...(profileUser.contributionsCollection !== undefined && {
+            contributionsCollection: profileUser.contributionsCollection,
+          }),
+          reviews: reviewsUser.reviews,
+          pullRequests: prsUser.pullRequests,
+          ...(prsUser.mergedPullRequests !== undefined && {
+            mergedPullRequests: prsUser.mergedPullRequests,
+          }),
+          openIssues: issuesUser.openIssues,
+          closedIssues: issuesUser.closedIssues,
+          repositoriesContributedTo: contributedUser.repositoriesContributedTo,
+          repositories: reposUser.repositories,
+        },
+      },
+    },
+    statusText: profileRes.statusText,
+  };
 
   const pageLimit = getConfig().fetchMultiPageStars;
 
   const extraRepoNodes: Array<RepoNodeFragment | null> = [];
-  let pageRepositories = stats.data.data.user?.repositories;
+  let pageRepositories = stats.data.data?.user?.repositories;
   let previousCursor: string | null = null;
   let fetchedPages = 1;
   while (
@@ -126,6 +251,12 @@ const statsFetcher = async ({
         statusText: page.statusText,
       };
     }
+    if (!page.data.data) {
+      return {
+        data: page.data as unknown as StatsFetcherResponse["data"],
+        statusText: page.statusText,
+      };
+    }
 
     pageRepositories = page.data.data.user?.repositories;
     extraRepoNodes.push(...(pageRepositories?.nodes ?? []));
@@ -138,7 +269,7 @@ const statsFetcher = async ({
       data: stats.data,
       statusText: stats.statusText,
     });
-    stats.data.data.user?.repositories.nodes?.push(...extraRepoNodes);
+    stats.data.data?.user?.repositories.nodes?.push(...extraRepoNodes);
   }
 
   return stats;
@@ -340,6 +471,13 @@ const fetchTotalContributions = async (
     );
   }
 
+  if (!contribRes.data.data) {
+    throw new CustomError(
+      "Something went wrong while trying to retrieve the contributions data using the GraphQL API.",
+      CustomError.GRAPHQL_ERROR,
+    );
+  }
+
   const user = contribRes.data.data.user;
   if (!user) {
     return 0;
@@ -480,7 +618,7 @@ const fetchAllTimeReposContributedTo = async (
         REPOS_CONTRIBUTED_TO_ERROR,
       );
     }
-    if (typeof res.data !== "object") {
+    if (typeof res.data !== "object" || !res.data.data) {
       if (emptyResponseRetries < MAX_EMPTY_RESPONSE_RETRIES) {
         emptyResponseRetries++;
         logger.log(
@@ -642,6 +780,8 @@ const fetchStats = async (
     includeMergedPullRequests: include_merged_pull_requests,
     includeDiscussions: include_discussions,
     includeDiscussionsAnswers: include_discussions_answers,
+    includeContributionYears:
+      include_contributions || include_all_time_contribs,
     startTime:
       commits_year === undefined
         ? undefined
@@ -667,6 +807,13 @@ const fetchStats = async (
         res.statusText,
       );
     }
+    throw new CustomError(
+      "Something went wrong while trying to retrieve the stats data using the GraphQL API.",
+      CustomError.GRAPHQL_ERROR,
+    );
+  }
+
+  if (!res.data.data) {
     throw new CustomError(
       "Something went wrong while trying to retrieve the stats data using the GraphQL API.",
       CustomError.GRAPHQL_ERROR,
@@ -727,7 +874,7 @@ const fetchStats = async (
   if (include_contributions) {
     stats.totalContributions = await fetchTotalContributions(
       username,
-      user.contributionsCollection.contributionYears,
+      user.contributionsCollection?.contributionYears ?? [],
       pat,
     );
   }
@@ -735,7 +882,7 @@ const fetchStats = async (
   if (include_all_time_contribs) {
     stats.allTimeContributedTo = await fetchAllTimeReposContributedTo(
       user.login,
-      user.contributionsCollection.contributionYears,
+      user.contributionsCollection?.contributionYears ?? [],
       contribs_include_own_repos,
       pat,
     );

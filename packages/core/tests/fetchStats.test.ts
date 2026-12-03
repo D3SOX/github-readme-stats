@@ -11,7 +11,11 @@ import type { ContributionsQuery } from "../src/graphql/contributionsDocument.js
 import type {
   RangeContributionsByRepoFragment,
   RepoStarsFragment,
+  UserInfoContributedToQuery,
+  UserInfoIssuesQuery,
+  UserInfoPullRequestsQuery,
   UserInfoQuery,
+  UserInfoReviewsQuery,
   UserReposQuery,
 } from "../src/graphql/generated/stats.js";
 import type { ReposContributedToQuery } from "../src/graphql/reposContributedToDocument.js";
@@ -32,8 +36,19 @@ type QueryUser<TResult extends { user: unknown }> = NonNullable<
   TResult["user"]
 >;
 
+interface MergedUserInfoQuery {
+  user:
+    | (NonNullable<UserInfoQuery["user"]> &
+        NonNullable<UserInfoReviewsQuery["user"]> &
+        NonNullable<UserInfoPullRequestsQuery["user"]> &
+        NonNullable<UserInfoIssuesQuery["user"]> &
+        NonNullable<UserInfoContributedToQuery["user"]> &
+        NonNullable<UserReposQuery["user"]>)
+    | null;
+}
+
 // Test parameters.
-const user_stats: QueryUser<UserInfoQuery> = {
+const user_stats: QueryUser<MergedUserInfoQuery> = {
   name: "Anurag Hazra",
   login: "anuraghazra",
   repositoriesContributedTo: { totalCount: 61 },
@@ -67,21 +82,23 @@ const user_stats: QueryUser<UserInfoQuery> = {
   },
 };
 
-const data_stats: GraphQLBody<UserInfoQuery> = { data: { user: user_stats } };
+const data_stats: GraphQLBody<MergedUserInfoQuery> = {
+  data: { user: user_stats },
+};
 
-const data_year2003: GraphQLBody<UserInfoQuery> = {
+const data_year2003: GraphQLBody<MergedUserInfoQuery> = {
   data: {
     user: { ...user_stats, commits: { totalCommitContributions: 428 } },
   },
 };
 
-const data_stats_with_own_repos: GraphQLBody<UserInfoQuery> = {
+const data_stats_with_own_repos: GraphQLBody<MergedUserInfoQuery> = {
   data: {
     user: { ...user_stats, repositoriesContributedTo: { totalCount: 75 } },
   },
 };
 
-const data_without_pull_requests: GraphQLBody<UserInfoQuery> = {
+const data_without_pull_requests: GraphQLBody<MergedUserInfoQuery> = {
   data: {
     user: {
       ...user_stats,
@@ -197,7 +214,7 @@ const data_repos_contributed_to: GraphQLBody<ReposContributedToQuery> = {
   },
 };
 
-const data_stats_many_years: GraphQLBody<UserInfoQuery> = {
+const data_stats_many_years: GraphQLBody<MergedUserInfoQuery> = {
   data: {
     user: {
       ...user_stats,
@@ -325,7 +342,11 @@ beforeEach(() => {
     .post("/graphql")
     .reply(async (request: Request) => {
       const req = (await request.json()) as {
-        variables?: { startTime?: string; includeUserRepositories?: boolean };
+        variables?: {
+          after?: string | null;
+          startTime?: string;
+          includeUserRepositories?: boolean;
+        };
         query: string;
       };
 
@@ -338,15 +359,15 @@ beforeEach(() => {
       if (req.query.includes("contributionCalendar")) {
         return [200, data_contributions];
       }
-      if (req.query.includes("totalCommitContributions")) {
-        return [
-          200,
-          req.variables?.includeUserRepositories
-            ? data_stats_with_own_repos
-            : data_stats,
-        ];
+      if (req.query.includes("query userRepos(") && req.variables?.after) {
+        return [200, data_repo];
       }
-      return [200, data_repo];
+      return [
+        200,
+        req.variables?.includeUserRepositories
+          ? data_stats_with_own_repos
+          : data_stats,
+      ];
     });
 });
 
@@ -361,14 +382,27 @@ describe("Test fetchStats", () => {
   });
 
   it("should stop fetching when there are repos with zero stars", async () => {
+    vi.stubEnv("FETCH_MULTI_PAGE_STARS", "true");
+    loadConfigFromEnv();
     nock.cleanAll();
+    const repoCursors: Array<unknown> = [];
     nock("https://api.github.com")
+      .persist()
       .post("/graphql")
-      .reply(200, data_stats)
-      .post("/graphql")
-      .reply(200, data_repo_zero_stars);
+      .reply(async (request: Request) => {
+        const req = (await request.json()) as {
+          query: string;
+          variables?: { after?: string | null };
+        };
+        if (req.query.includes("query userRepos(")) {
+          repoCursors.push(req.variables?.after);
+          return [200, data_repo_zero_stars];
+        }
+        return [200, data_stats];
+      });
 
     const stats = await fetchStats("anuraghazra");
+    expect(repoCursors).toStrictEqual([null]);
     expect(stats).toStrictEqual(expectedStats());
   });
 
@@ -478,28 +512,38 @@ describe("Test fetchStats", () => {
     vi.stubEnv("FETCH_MULTI_PAGE_STARS", "3");
     loadConfigFromEnv();
     nock.cleanAll();
-    const requests: Array<{ variables: { after: unknown } }> = [];
+    const repoRequests: Array<{ variables: { after: unknown } }> = [];
     nock("https://api.github.com")
-      .on("request", (_req, _interceptor, body: string) => {
-        requests.push(JSON.parse(body) as { variables: { after: unknown } });
-      })
+      .persist()
       .post("/graphql")
-      .reply(200, data_stats)
-      .post("/graphql")
-      .reply(200, data_repo_page2)
-      .post("/graphql")
-      .reply(200, data_repo_page3)
-      // a fourth page is available but must not be requested
-      .post("/graphql")
-      .reply(200, data_repo);
+      .reply(async (request: Request) => {
+        const req = (await request.json()) as {
+          query: string;
+          variables: { after?: string | null };
+        };
+        if (req.query.includes("query userRepos(")) {
+          repoRequests.push({ variables: { after: req.variables.after } });
+          if (req.variables.after === null) {
+            return [200, data_stats];
+          }
+          if (req.variables.after === "cursor") {
+            return [200, data_repo_page2];
+          }
+          if (req.variables.after === "cursor-2") {
+            return [200, data_repo_page3];
+          }
+          return [200, data_repo];
+        }
+        return [200, data_stats];
+      });
 
     const stats = await fetchStats("anuraghazra");
 
-    // the stats page plus two repo pages, even though every page has a next one
-    expect(requests).toHaveLength(3);
+    // page 1 plus two extra repo pages, even though every page has a next one
+    expect(repoRequests).toHaveLength(3);
     expect(stats.totalStars).toBe(500);
     // each page is requested with the cursor the previous one returned
-    const cursors = requests.map((req) => req.variables.after);
+    const cursors = repoRequests.map((req) => req.variables.after);
     expect(cursors).toStrictEqual([null, "cursor", "cursor-2"]);
   });
 
@@ -507,20 +551,38 @@ describe("Test fetchStats", () => {
     vi.stubEnv("FETCH_MULTI_PAGE_STARS", "true");
     loadConfigFromEnv();
     nock.cleanAll();
-    let requestCount = 0;
+    let repoRequestCount = 0;
     nock("https://api.github.com")
-      .on("request", () => {
-        requestCount++;
-      })
+      .persist()
       .post("/graphql")
-      .reply(200, data_stats)
-      .post("/graphql")
-      .reply(200, error);
+      .reply(async (request: Request) => {
+        const req = (await request.json()) as {
+          query: string;
+          variables?: { after?: string | null };
+        };
+        if (req.query.includes("query userRepos(")) {
+          repoRequestCount++;
+          return req.variables?.after ? [200, error] : [200, data_stats];
+        }
+        return [200, data_stats];
+      });
 
     await expect(fetchStats("anuraghazra")).rejects.toThrow(
       "Could not resolve to a User with the login of 'noname'.",
     );
-    expect(requestCount).toBe(2);
+    expect(repoRequestCount).toBe(2);
+  });
+
+  it("should throw a GraphQL error instead of crashing when GitHub returns a 502 without data", async () => {
+    nock.cleanAll();
+    nock("https://api.github.com")
+      .persist()
+      .post("/graphql")
+      .reply(502, "<html>Bad Gateway</html>");
+
+    await expect(fetchStats("anuraghazra")).rejects.toThrow(
+      "Something went wrong while trying to retrieve the stats data using the GraphQL API.",
+    );
   });
 
   it("should not fetch additional stats data when it not requested", async () => {
@@ -574,12 +636,7 @@ describe("Test fetchStats", () => {
             },
           ];
         }
-        return [
-          200,
-          req.query.includes("totalCommitContributions")
-            ? data_stats
-            : data_repo,
-        ];
+        return [200, data_stats];
       });
 
     await expect(
@@ -597,12 +654,7 @@ describe("Test fetchStats", () => {
         if (req.query.includes("contributionCalendar")) {
           return [200, { data: null, errors: [{ type: "SOME_ERROR" }] }];
         }
-        return [
-          200,
-          req.query.includes("totalCommitContributions")
-            ? data_stats
-            : data_repo,
-        ];
+        return [200, data_stats];
       });
 
     await expect(
@@ -715,7 +767,7 @@ describe("Test fetchStats", () => {
     const stats = await fetchStatsWith({ include_all_time_contribs: true });
 
     expect(stats.allTimeContributedTo).toBe(100);
-    expect(requestCount).toEqual(12);
+    expect(requestCount).toEqual(17);
   });
 
   /**

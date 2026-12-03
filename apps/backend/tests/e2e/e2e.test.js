@@ -189,7 +189,8 @@ beforeAll(async () => {
       const { query, variables } = await request.json();
 
       if (
-        query.includes("query userInfo") &&
+        (query.includes("query userInfo") ||
+          query.includes("query userRepos")) &&
         variables?.login === STATS_CARD_USER
       ) {
         return [200, STATS_MOCK_RESPONSE];

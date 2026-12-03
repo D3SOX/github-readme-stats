@@ -60,6 +60,13 @@ const fetchRepo = async (
 
   const data = res.data.data;
 
+  if (!data) {
+    throw new Error(
+      res.data.errors?.[0]?.message ||
+        "Something went wrong while trying to retrieve the repository data using the GraphQL API.",
+    );
+  }
+
   if (!data.user && !data.organization) {
     throw new Error("Not found");
   }

@@ -276,4 +276,16 @@ describe("Test Retryer", () => {
     );
     expect(res).toStrictEqual({ data: { token: "user-pat-token" } });
   });
+
+  it("retryer should return HTTP error responses with non-object bodies without throwing", async () => {
+    const errorResponse = { status: 502, data: "<html>Bad Gateway</html>" };
+    const fetcher502 = vi
+      .fn()
+      .mockRejectedValue({ response: errorResponse }) as unknown as Fetcher;
+
+    const res = await retryer(fetcher502, {});
+
+    expect(fetcher502).toHaveBeenCalledTimes(1);
+    expect(res).toStrictEqual(errorResponse);
+  });
 });

@@ -33,42 +33,16 @@ query userRepos(
 
 query userInfo(
   $login: String!
-  $after: String
-  $includeMergedPullRequests: Boolean!
   $includeDiscussions: Boolean!
   $includeDiscussionsAnswers: Boolean!
+  $includeContributionYears: Boolean!
   $startTime: DateTime = null
-  $ownerAffiliations: [RepositoryAffiliation]
-  $includeUserRepositories: Boolean!
 ) {
   user(login: $login) {
     name
     login
     commits: contributionsCollection(from: $startTime) {
       totalCommitContributions
-    }
-    reviews: contributionsCollection {
-      totalPullRequestReviewContributions
-    }
-    repositoriesContributedTo(
-      first: 1
-      contributionTypes: [COMMIT, ISSUE, PULL_REQUEST, REPOSITORY]
-      includeUserRepositories: $includeUserRepositories
-    ) {
-      totalCount
-    }
-    pullRequests(first: 1) {
-      totalCount
-    }
-    mergedPullRequests: pullRequests(states: MERGED)
-      @include(if: $includeMergedPullRequests) {
-      totalCount
-    }
-    openIssues: issues(states: OPEN) {
-      totalCount
-    }
-    closedIssues: issues(states: CLOSED) {
-      totalCount
     }
     followers {
       totalCount
@@ -80,10 +54,58 @@ query userInfo(
       @include(if: $includeDiscussionsAnswers) {
       totalCount
     }
-    contributionsCollection {
+    contributionsCollection @include(if: $includeContributionYears) {
       contributionYears
     }
-    ...RepoStars
+  }
+}
+
+query userInfoReviews($login: String!) {
+  user(login: $login) {
+    reviews: contributionsCollection {
+      totalPullRequestReviewContributions
+    }
+  }
+}
+
+query userInfoPullRequests(
+  $login: String!
+  $includeMergedPullRequests: Boolean!
+) {
+  user(login: $login) {
+    pullRequests(first: 1) {
+      totalCount
+    }
+    mergedPullRequests: pullRequests(states: MERGED)
+      @include(if: $includeMergedPullRequests) {
+      totalCount
+    }
+  }
+}
+
+query userInfoIssues($login: String!) {
+  user(login: $login) {
+    openIssues: issues(states: OPEN) {
+      totalCount
+    }
+    closedIssues: issues(states: CLOSED) {
+      totalCount
+    }
+  }
+}
+
+query userInfoContributedTo(
+  $login: String!
+  $includeUserRepositories: Boolean!
+) {
+  user(login: $login) {
+    repositoriesContributedTo(
+      first: 1
+      contributionTypes: [COMMIT, ISSUE, PULL_REQUEST, REPOSITORY]
+      includeUserRepositories: $includeUserRepositories
+    ) {
+      totalCount
+    }
   }
 }
 

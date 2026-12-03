@@ -56,7 +56,7 @@ const fetchGist = async (
   if (res.data.errors) {
     throw new Error(res.data.errors[0]?.message);
   }
-  const gist = res.data.data.viewer.gist;
+  const gist = res.data.data?.viewer.gist;
   if (!gist) {
     throw new Error("Gist not found");
   }

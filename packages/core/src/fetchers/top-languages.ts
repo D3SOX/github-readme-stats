@@ -69,6 +69,13 @@ const fetchTopLanguages = async (
     );
   }
 
+  if (!res.data.data) {
+    throw new CustomError(
+      "Something went wrong while trying to retrieve the language data using the GraphQL API.",
+      CustomError.GRAPHQL_ERROR,
+    );
+  }
+
   const repoToHide: Record<string, boolean> = {};
   const allExcludedRepos = [
     ...exclude_repo,

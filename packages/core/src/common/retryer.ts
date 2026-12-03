@@ -139,7 +139,11 @@ const retryer = async <TData = unknown, TVariables = Record<string, unknown>>(
       }
 
       // also checking for bad credentials if any tokens gets invalidated
-      const message = e.response.data.message;
+      const rawData: unknown = e.response.data;
+      const message =
+        typeof rawData === "object" && rawData !== null && "message" in rawData
+          ? (rawData as ResponseErrors).message
+          : undefined;
       const isBadCredential = message === "Bad credentials";
       const isAccountSuspended =
         message === "Sorry. Your account was suspended.";

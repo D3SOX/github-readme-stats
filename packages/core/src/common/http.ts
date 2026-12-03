@@ -7,7 +7,7 @@ const GITHUB_GRAPHQL_API = "https://api.github.com/graphql";
 
 /** Response of a GraphQL call: the envelope the GitHub API wraps results in. */
 type GraphQLResponse<TResult> = AxiosResponse<{
-  data: TResult;
+  data?: TResult;
   errors?: Array<{ type?: string; message?: string }>;
 }>;
 

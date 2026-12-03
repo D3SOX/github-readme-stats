@@ -80,6 +80,7 @@ axios.defaults.adapter = async (config) => {
     query?: string;
     variables?: {
       login?: string;
+      after?: string | null;
       repo?: string;
       gistName?: string;
     };
@@ -90,7 +91,7 @@ axios.defaults.adapter = async (config) => {
 
   if (
     config.url === "https://api.github.com/graphql" &&
-    params.query?.includes("query userInfo(") &&
+    params.query?.includes("query userInfo") &&
     params.variables?.login === DEMO_USER
   ) {
     return createMockResponse(userStats, config);
@@ -101,7 +102,10 @@ axios.defaults.adapter = async (config) => {
     params.query?.includes("query userRepos(") &&
     params.variables?.login === DEMO_USER
   ) {
-    return createMockResponse(additionalUserStars, config);
+    return createMockResponse(
+      params.variables.after ? additionalUserStars : userStats,
+      config,
+    );
   }
 
   if (
