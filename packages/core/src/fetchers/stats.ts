@@ -773,7 +773,12 @@ const fetchStats = async (
     totalContributions: 0,
     rank: { level: "C", percentile: 100 },
   };
-  const affiliations = parseOwnerAffiliations(ownerAffiliations);
+  const effectiveOwnerAffiliations =
+    ownerAffiliations.length === 0 &&
+    owner.some((o) => o.toLowerCase() !== username.toLowerCase())
+      ? ["OWNER", "ORGANIZATION_MEMBER"]
+      : ownerAffiliations;
+  const affiliations = parseOwnerAffiliations(effectiveOwnerAffiliations);
 
   const res = await statsFetcher({
     username,
@@ -888,15 +893,22 @@ const fetchStats = async (
     );
   }
 
-  // Retrieve stars while filtering out repositories to be hidden.
+  // Retrieve stars while filtering out repositories to be hidden or outside requested owners.
   const allExcludedRepos = [
     ...exclude_repo,
     ...getConfig().excludeRepositories,
   ];
   const repoToHide = new Set(allExcludedRepos);
+  const allowedOwners =
+    owner.length > 0 ? new Set(owner.map((o) => o.toLowerCase())) : null;
 
   stats.totalStars = (user.repositories.nodes ?? [])
-    .filter((data) => !!data && !repoToHide.has(data.name))
+    .filter(
+      (data) =>
+        !!data &&
+        !repoToHide.has(data.name) &&
+        (!allowedOwners || allowedOwners.has(data.owner.login.toLowerCase())),
+    )
     .reduce((prev, curr) => prev + (curr?.stargazerCount ?? 0), 0);
 
   stats.rank = calculateRank({

@@ -5,12 +5,20 @@ type Exact<T extends { [key: string]: unknown }> = { [K in keyof T]: T[K] };
 import type * as Types from "./common.js";
 
 import { graphqlDocument } from "../graphqlDocument.js";
-export type RepoNodeFragment = { name: string; stargazerCount: number };
+export type RepoNodeFragment = {
+  name: string;
+  stargazerCount: number;
+  owner: { login: string } | { login: string };
+};
 
 export type RepoStarsFragment = {
   repositories: {
     totalCount: number;
-    nodes: Array<{ name: string; stargazerCount: number } | null> | null;
+    nodes: Array<{
+      name: string;
+      stargazerCount: number;
+      owner: { login: string } | { login: string };
+    } | null> | null;
     pageInfo: { hasNextPage: boolean; endCursor: string | null };
   };
 };
@@ -29,7 +37,11 @@ export type UserReposQuery = {
   user: {
     repositories: {
       totalCount: number;
-      nodes: Array<{ name: string; stargazerCount: number } | null> | null;
+      nodes: Array<{
+        name: string;
+        stargazerCount: number;
+        owner: { login: string } | { login: string };
+      } | null> | null;
       pageInfo: { hasNextPage: boolean; endCursor: string | null };
     };
   } | null;
@@ -143,6 +155,9 @@ fragment RepoStars on User {
 fragment RepoNode on Repository {
   name
   stargazerCount
+  owner {
+    login
+  }
 }`);
 
 export const UserInfoDocument = graphqlDocument<

@@ -71,9 +71,21 @@ const user_stats: QueryUser<MergedUserInfoQuery> = {
   repositories: {
     totalCount: 3,
     nodes: [
-      { name: "test-repo-1", stargazerCount: 100 },
-      { name: "test-repo-2", stargazerCount: 100 },
-      { name: "test-repo-3", stargazerCount: 100 },
+      {
+        name: "test-repo-1",
+        stargazerCount: 100,
+        owner: { login: "anuraghazra" },
+      },
+      {
+        name: "test-repo-2",
+        stargazerCount: 100,
+        owner: { login: "anuraghazra" },
+      },
+      {
+        name: "test-repo-3",
+        stargazerCount: 100,
+        owner: { login: "anuraghazra" },
+      },
     ],
     pageInfo: {
       hasNextPage: true,
@@ -111,8 +123,16 @@ const data_without_pull_requests: GraphQLBody<MergedUserInfoQuery> = {
 const repo_page: RepoStarsFragment["repositories"] = {
   totalCount: 2,
   nodes: [
-    { name: "test-repo-4", stargazerCount: 50 },
-    { name: "test-repo-5", stargazerCount: 50 },
+    {
+      name: "test-repo-4",
+      stargazerCount: 50,
+      owner: { login: "anuraghazra" },
+    },
+    {
+      name: "test-repo-5",
+      stargazerCount: 50,
+      owner: { login: "anuraghazra" },
+    },
   ],
   pageInfo: {
     hasNextPage: false,
@@ -152,11 +172,31 @@ const data_repo_zero_stars: GraphQLBody<UserReposQuery> = {
       repositories: {
         totalCount: 5,
         nodes: [
-          { name: "test-repo-1", stargazerCount: 100 },
-          { name: "test-repo-2", stargazerCount: 100 },
-          { name: "test-repo-3", stargazerCount: 100 },
-          { name: "test-repo-4", stargazerCount: 0 },
-          { name: "test-repo-5", stargazerCount: 0 },
+          {
+            name: "test-repo-1",
+            stargazerCount: 100,
+            owner: { login: "anuraghazra" },
+          },
+          {
+            name: "test-repo-2",
+            stargazerCount: 100,
+            owner: { login: "anuraghazra" },
+          },
+          {
+            name: "test-repo-3",
+            stargazerCount: 100,
+            owner: { login: "anuraghazra" },
+          },
+          {
+            name: "test-repo-4",
+            stargazerCount: 0,
+            owner: { login: "anuraghazra" },
+          },
+          {
+            name: "test-repo-5",
+            stargazerCount: 0,
+            owner: { login: "anuraghazra" },
+          },
         ],
         pageInfo: {
           hasNextPage: true,
@@ -263,6 +303,7 @@ const fetchStatsWith = ({
   include_contributions = false,
   include_all_time_contribs = false,
   contribs_include_own_repos = false,
+  owner = [],
 }: {
   include_all_commits?: boolean;
   exclude_repo?: Array<string>;
@@ -273,6 +314,7 @@ const fetchStatsWith = ({
   include_contributions?: boolean;
   include_all_time_contribs?: boolean;
   contribs_include_own_repos?: boolean;
+  owner?: Array<string>;
 }) =>
   fetchStats(
     "anuraghazra",
@@ -283,7 +325,7 @@ const fetchStatsWith = ({
     include_discussions_answers,
     commits_year,
     [],
-    [],
+    owner,
     false,
     false,
     false,
@@ -969,5 +1011,61 @@ describe("Test fetchStats", () => {
     );
 
     expect(contributedToCallCount).toBe(4);
+  });
+
+  it("should filter repository stars by owner and include organization repos by default", async () => {
+    let seenAffiliations: unknown;
+
+    nock.cleanAll();
+    nock("https://api.github.com")
+      .persist()
+      .post("/graphql")
+      .reply(async (request: Request) => {
+        const req = (await request.json()) as {
+          query: string;
+          variables?: { ownerAffiliations?: unknown };
+        };
+        if (req.query.includes("query userRepos")) {
+          seenAffiliations = req.variables?.ownerAffiliations;
+          return [
+            200,
+            {
+              data: {
+                user: {
+                  repositories: {
+                    totalCount: 4,
+                    nodes: [
+                      {
+                        name: "own-repo",
+                        stargazerCount: 100,
+                        owner: { login: "anuraghazra" },
+                      },
+                      {
+                        name: "allowed-org-repo",
+                        stargazerCount: 250,
+                        owner: { login: "AllowedOrg" },
+                      },
+                      {
+                        name: "other-org-repo",
+                        stargazerCount: 999,
+                        owner: { login: "OtherOrg" },
+                      },
+                    ],
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                  },
+                },
+              },
+            },
+          ];
+        }
+        return [200, data_stats];
+      });
+
+    const stats = await fetchStatsWith({
+      owner: ["anuraghazra", "allowedorg"],
+    });
+
+    expect(seenAffiliations).toEqual(["OWNER", "ORGANIZATION_MEMBER"]);
+    expect(stats.totalStars).toBe(350);
   });
 });

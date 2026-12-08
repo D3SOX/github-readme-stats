@@ -1,6 +1,9 @@
 fragment RepoNode on Repository {
   name
   stargazerCount
+  owner {
+    login
+  }
 }
 
 fragment RepoStars on User {
