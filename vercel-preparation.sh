@@ -13,9 +13,11 @@ cp -RP apps/deployment/. apps/backend-copy/
 (shopt -s dotglob && mv apps/backend-copy/* apps/backend/.vercel/output/functions/api.func/)
 cp -RP apps/backend/.vercel/output/functions/api.func/_dot_vercel_copy/output apps/backend/.vercel/
 node --input-type=module -e 'await import("./apps/backend/.vercel/output/functions/api.func/app.js")'
+ln -s api.func apps/backend/.vercel/output/functions/api-dynamic.func
 mkdir -p apps/backend/.vercel/output/functions/api
 for route in gist pin top-langs wakatime; do
   ln -s ../api.func "apps/backend/.vercel/output/functions/api/$route.func"
+  cp apps/backend/.vercel/output/functions/api.prerender-config.json "apps/backend/.vercel/output/functions/api/$route.prerender-config.json"
 done
 rm -rf apps/deployment
 pnpm install
